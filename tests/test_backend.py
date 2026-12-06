@@ -58,6 +58,19 @@ def test_login_returns_token_user_and_permissions(client):
     assert "password" not in body["user"] and "password_hash" not in body["user"]
 
 
+def test_login_accepts_identifier_payload(client):
+    """The sign-in form posts {identifier, password}; this contract must keep working."""
+    response = client.post(
+        "/api/auth/login",
+        json={"identifier": "auditor@documind-x.demo", "password": "DocuMind@2026"},
+    )
+    assert response.status_code == 200
+    assert response.json()["access_token"]
+
+    missing = client.post("/api/auth/login", json={"password": "DocuMind@2026"})
+    assert missing.status_code == 422
+
+
 def test_invalid_credentials_rejected(client):
     response = client.post("/api/auth/login", json={"email": "auditor@documind-x.demo", "password": "wrong-password"})
     assert response.status_code == 401
