@@ -2,10 +2,11 @@ import os
 import io
 import json
 import re
+import sqlite3
 import uuid
 import traceback
 from datetime import datetime, timezone
-from typing import List, Tuple, Optional, TypedDict
+from typing import List, Tuple, Optional, TypedDict, Dict
 from pydantic import BaseModel
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Depends
@@ -24,7 +25,9 @@ from auth import (
     decode_token,
     insert_audit_log,
     get_audit_logs,
+    get_conn,
 )
+import db_schema
 
 # ---------- Env / API key bootstrap ----------
 def _load_env_file(path: str) -> dict:
@@ -47,6 +50,7 @@ for _k, _v in _env_overrides.items():
     os.environ.setdefault(_k, _v)
 
 init_db()
+db_schema.init_schema()
 
 app = FastAPI(title="DocuMind-X - Enterprise BFSI Multi-Modal Document & Legacy Contract Auditor")
 
@@ -63,12 +67,19 @@ os.makedirs(SAMPLES_DIR, exist_ok=True)
 app.mount("/samples", StaticFiles(directory=SAMPLES_DIR), name="samples")
 
 api_key = os.getenv("GEMINI_API_KEY")
-client = genai.Client(api_key=api_key)
+_client = None
 MODEL = "gemini-3.5-flash-lite"
 FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"]
 
 if not api_key:
     print("WARNING: GEMINI_API_KEY is not set in backend environment or backend/.env. /analyze will return 500.")
+
+
+def get_genai_client():
+    global _client
+    if _client is None:
+        _client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+    return _client
 
 SAMPLE_BFSI_PLAYBOOK = {
     "policies": [
@@ -276,7 +287,7 @@ def verify_and_score_node(state: AnalyzeState) -> AnalyzeState:
     last_error = None
     for _model in [MODEL] + FALLBACK_MODELS:
         try:
-            response = client.models.generate_content(
+            response = get_genai_client().models.generate_content(
                 model=_model,
                 contents=[user_content],
                 config=types.GenerateContentConfig(
@@ -453,24 +464,11 @@ async def analyze(
         result = final_state.get("final_result", {})
 
         findings = result.get("findings", [])
-        high_count = sum(1 for f in findings if f.get("risk_level") == "HIGH")
-        entry = {
-            "id": f"audit-{uuid.uuid4().hex[:8]}",
-            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "user_name": officer_name,
-            "employee_id": employee_id,
-            "bank_name": bank_name,
-            "user_role": officer_role,
-            "file_name": file.filename,
-            "mode": mode,
-            "findings_count": len(findings),
-            "high_risk_count": high_count,
-            "leakage_inr": float(result.get("leakage_amount_inr", 0) or 0),
-            "langgraph_trace": final_state.get("langgraph_trace", []),
-        }
-        insert_audit_log(entry)
+        document_id = save_document_and_findings(
+            user, file.filename, mode, len(content), result, final_state.get("langgraph_trace", []))
 
         return {
+            "document_id": document_id,
             "document_summary": str(result.get("document_summary", "") or ""),
             "visual_detections": [str(d) for d in result.get("visual_detections", [])],
             "findings": findings,
@@ -492,3 +490,185 @@ def audit_logs(user: Dict = Depends(require_user)):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+# ---------------- Persistence helpers ----------------
+SEVERITY_WEIGHT = {"HIGH": 25, "MEDIUM": 12, "LOW": 5}
+
+
+def _risk_score(findings: List[dict]) -> float:
+    return min(100.0, sum(SEVERITY_WEIGHT.get(str(f.get("risk_level", "LOW")).upper(), 5) for f in findings))
+
+
+def save_document_and_findings(user: Dict, filename: str, mode: str, file_size: int,
+                               result: Dict, trace: List[str]) -> int:
+    now = _now()
+    conn = get_conn()
+    try:
+        cur = conn.cursor()
+        findings = result.get("findings", [])
+        score = _risk_score(findings)
+        doc_name = os.path.splitext(filename)[0]
+        cur.execute(
+            """
+            INSERT INTO documents (user_id, document_name, original_filename, document_type, file_path,
+                                   file_size, upload_status, processing_status, overall_risk_score,
+                                   created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (user.get("sub"), doc_name, filename, mode, filename, file_size,
+             "uploaded", "completed", score, now, now),
+        )
+        document_id = cur.lastrowid
+
+        for f in findings:
+            severity = str(f.get("risk_level", "LOW")).upper()
+            cur.execute(
+                """
+                INSERT INTO audit_findings (document_id, policy_id, finding_title, finding_description,
+                                            severity, risk_score, page_number, evidence_text,
+                                            recommendation, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (document_id, None, f.get("clause_or_item", "Untitled finding")[:120],
+                 f.get("issue", ""), severity,
+                 SEVERITY_WEIGHT.get(severity, 5), f.get("page"),
+                 f.get("clause_or_item", ""), f.get("suggested_redline", ""),
+                 "open", now),
+            )
+
+        if mode == "invoice":
+            leakage = float(result.get("leakage_amount_inr", 0) or 0)
+            if leakage > 0:
+                cur.execute(
+                    """
+                    INSERT INTO invoice_reconciliations (document_id, contract_reference, line_item,
+                        contractual_amount, invoiced_amount, difference_amount, reconciliation_status,
+                        notes, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (document_id, "MSA BFSI-2025-041", "Aggregate billing exceptions",
+                     0.0, leakage, leakage, "mismatch",
+                     f"Total leakage detected: INR {leakage:,.0f}", now),
+                )
+
+        cur.execute(
+            "INSERT INTO audit_logs (id, timestamp, user_name, employee_id, bank_name, user_role, "
+            "file_name, mode, findings_count, high_risk_count, leakage_inr, langgraph_trace, user_id, document_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (f"audit-{uuid.uuid4().hex[:8]}", now,
+             user.get("full_name", ""), user.get("employee_id", ""), user.get("bank_name", ""),
+             user.get("role", ""), filename, mode, len(findings),
+             sum(1 for f in findings if str(f.get("risk_level", "")).upper() == "HIGH"),
+             float(result.get("leakage_amount_inr", 0) or 0),
+             json.dumps(trace), user.get("sub"), document_id),
+        )
+        conn.commit()
+        return document_id
+    finally:
+        conn.close()
+
+
+def get_document_bundle(document_id: int, user_id) -> Optional[Dict]:
+    conn = get_conn()
+    try:
+        conn.row_factory = sqlite3.Row
+        doc = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
+        if not doc:
+            return None
+        if doc["user_id"] not in (None, user_id):
+            return None
+        findings = [dict(r) for r in conn.execute(
+            "SELECT * FROM audit_findings WHERE document_id = ? ORDER BY risk_score DESC, id", (document_id,))]
+        recon = [dict(r) for r in conn.execute(
+            "SELECT * FROM invoice_reconciliations WHERE document_id = ?", (document_id,))]
+        return {"document": dict(doc), "findings": findings, "reconciliations": recon}
+    finally:
+        conn.close()
+
+
+def get_dashboard_stats(user_id) -> Dict:
+    conn = get_conn()
+    try:
+        conn.row_factory = sqlite3.Row
+        total_docs = conn.execute(
+            "SELECT COUNT(*) AS c FROM documents WHERE user_id IS NULL OR user_id = ?", (user_id,)).fetchone()["c"]
+        total_findings = conn.execute(
+            """SELECT COUNT(*) AS c FROM audit_findings f JOIN documents d ON f.document_id = d.id
+               WHERE d.user_id IS NULL OR d.user_id = ?""", (user_id,)).fetchone()["c"]
+        high_risk = conn.execute(
+            """SELECT COUNT(*) AS c FROM audit_findings f JOIN documents d ON f.document_id = d.id
+               WHERE (d.user_id IS NULL OR d.user_id = ?) AND UPPER(f.severity) = 'HIGH'""", (user_id,)).fetchone()["c"]
+        leakage = conn.execute(
+            """SELECT COALESCE(SUM(r.difference_amount), 0) AS s FROM invoice_reconciliations r
+               JOIN documents d ON r.document_id = d.id WHERE d.user_id IS NULL OR d.user_id = ?""", (user_id,)).fetchone()["s"]
+        by_severity = {"HIGH": 0, "MEDIUM": 0, "LOW": 0}
+        for row in conn.execute(
+                """SELECT UPPER(f.severity) AS sev, COUNT(*) AS c FROM audit_findings f
+                   JOIN documents d ON f.document_id = d.id
+                   WHERE d.user_id IS NULL OR d.user_id = ? GROUP BY sev""", (user_id,)):
+            if row["sev"] in by_severity:
+                by_severity[row["sev"]] = row["c"]
+        recent_docs = [dict(r) for r in conn.execute(
+            "SELECT id, document_name, original_filename, document_type, processing_status, "
+            "overall_risk_score, created_at FROM documents WHERE user_id IS NULL OR user_id = ? "
+            "ORDER BY id DESC LIMIT 10", (user_id,))]
+        return {
+            "total_documents": total_docs,
+            "total_findings": total_findings,
+            "high_risk_findings": high_risk,
+            "total_leakage_inr": float(leakage),
+            "findings_by_severity": by_severity,
+            "recent_documents": recent_docs,
+        }
+    finally:
+        conn.close()
+
+
+# ---------------- Documents / dashboard / policies (protected) ----------------
+@app.get("/documents")
+def list_documents(user: Dict = Depends(require_user)):
+    conn = get_conn()
+    try:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT id, document_name, original_filename, document_type, upload_status, processing_status, "
+            "overall_risk_score, file_size, created_at FROM documents "
+            "WHERE user_id IS NULL OR user_id = ? ORDER BY id DESC", (user.get("sub"),)).fetchall()
+        return {"documents": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.get("/documents/{document_id}")
+def document_detail(document_id: int, user: Dict = Depends(require_user)):
+    bundle = get_document_bundle(document_id, user.get("sub"))
+    if not bundle:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return bundle
+
+
+@app.get("/dashboard/stats")
+def dashboard_stats(user: Dict = Depends(require_user)):
+    return get_dashboard_stats(user.get("sub"))
+
+
+@app.get("/policies")
+def list_policies(user: Dict = Depends(require_user)):
+    conn = get_conn()
+    try:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM compliance_policies WHERE is_active = 1 ORDER BY risk_weight DESC").fetchall()
+        return {"policies": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.get("/documents/{document_id}/report")
+def document_report(document_id: int, user: Dict = Depends(require_user)):
+    bundle = get_document_bundle(document_id, user.get("sub"))
+    if not bundle:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return bundle
+
