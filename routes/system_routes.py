@@ -74,7 +74,7 @@ def public_config() -> Dict[str, Any]:
         "roles": list(config.ROLES),
         "categories": list(config.DOCUMENT_CATEGORIES),
         "document_types": list(config.DOCUMENT_TYPES),
-        "demo_password": config.DEMO_PASSWORD if config.DEMO_USERS_VISIBLE else None,
+        "demo_mode": config.DEMO_MODE,
     }
 
 
