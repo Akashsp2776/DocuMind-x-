@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 
 import config
 from auth import get_current_user, require_auditor
-from db import execute, get_conn, log_audit, query_all, require_ok, utc_now  # noqa: F401
+from db import execute, get_conn, log_audit, query_all, utc_now
 from routes.common import (
     clean_filename,
     document_payload,
