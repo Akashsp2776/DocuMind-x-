@@ -88,6 +88,12 @@ DOCUMENT_CATEGORIES = ("Contracts", "Invoices", "Agreements", "Other financial d
 DOCUMENT_TYPES = ("contract", "invoice")
 
 DEMO_PASSWORD = os.getenv("DEMO_PASSWORD", "DocuMind@2026")
+DEMO_MODE = os.getenv("DEMO_MODE", "true").strip().lower() in {"1", "true", "yes"}
+DEMO_ACCOUNTS = (
+    ("Priya Nair", "admin@documind-x.demo", ROLE_ADMIN, "DMX-ADM-001"),
+    ("Arjun Rao", "auditor@documind-x.demo", ROLE_AUDITOR, "DMX-AUD-002"),
+    ("Meera Shah", "viewer@documind-x.demo", ROLE_VIEWER, "DMX-VIEW-003"),
+)
 
 
 def ensure_dirs() -> None:
