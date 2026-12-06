@@ -1,160 +1,270 @@
 import { useState } from 'react'
-import { FileSearch, Loader2, ShieldCheck } from 'lucide-react'
+import { ArrowRight, FileSearch, Loader2, Lock, ShieldCheck, Sparkles } from 'lucide-react'
 import { api, saveSession } from './api'
+
+const ROLES = ['Auditor', 'Viewer']
+
+const DEMO = [
+  ['Admin', 'admin@documind-x.demo'],
+  ['Auditor', 'auditor@documind-x.demo'],
+  ['Viewer', 'viewer@documind-x.demo'],
+]
 
 export default function AuthScreen({ onLogin }) {
   const [mode, setMode] = useState('login')
   const [form, setForm] = useState({
-    identifier: '', password: '',
-    full_name: '', employee_id: '', email: '', bank_name: '', role: 'Auditor',
+    identifier: '',
+    password: '',
+    full_name: '',
+    employee_id: '',
+    email: '',
+    bank_name: '',
+    role: 'Auditor',
   })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 
-  async function submit(e) {
+  const submit = async (e) => {
     e.preventDefault()
     setError('')
     setLoading(true)
     try {
-      let result
-      if (mode === 'login') {
-        result = await api.login(form.identifier, form.password)
-      } else {
-        const res = await fetch('/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(form),
-        })
-        const data = await res.json()
-        if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Registration failed')
-        result = data
-      }
-      saveSession(result.token, result.user)
-      onLogin(result.user)
+      const result =
+        mode === 'login'
+          ? await api.login(form.identifier.trim(), form.password)
+          : await api.register({
+              full_name: form.full_name.trim(),
+              email: (form.email || form.identifier).trim(),
+              password: form.password,
+              employee_id: form.employee_id.trim() || null,
+              bank_name: form.bank_name.trim() || null,
+              role: form.role,
+            })
+      saveSession(result)
+      onLogin(result)
     } catch (err) {
-      setError(err.message || 'Something went wrong')
+      setError(err.message || 'Unable to sign in.')
     } finally {
       setLoading(false)
     }
   }
 
+  const useDemo = (email) => {
+    setMode('login')
+    setError('')
+    setForm((f) => ({ ...f, identifier: email, password: 'DocuMind@2026' }))
+  }
+
   return (
-    <div className="min-h-screen flex items-stretch bg-slate-950">
-      <div className="hidden lg:flex flex-col justify-between w-[45%] bg-gradient-to-br from-slate-900 via-slate-950 to-sky-950 p-12 relative overflow-hidden">
-        <div className="absolute -top-32 -right-32 w-96 h-96 rounded-full bg-sky-500/10 blur-3xl" />
-        <div className="absolute bottom-0 -left-24 w-80 h-80 rounded-full bg-cyan-500/10 blur-3xl" />
-        <div className="flex items-center gap-3 relative">
-          <div className="w-11 h-11 rounded-xl bg-sky-500 flex items-center justify-center">
-            <FileSearch className="w-6 h-6 text-slate-950" />
-          </div>
-          <span className="text-xl font-bold text-white tracking-tight">DocuMind-X</span>
-        </div>
+    <div className="grid min-h-screen lg:grid-cols-2">
+      <aside className="relative hidden flex-col justify-between overflow-hidden bg-navy-900 p-10 text-white lg:flex">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-40"
+          style={{
+            background:
+              'radial-gradient(60rem 30rem at 15% 0%, rgba(14,165,233,0.30), transparent 60%), radial-gradient(40rem 24rem at 90% 90%, rgba(37,99,235,0.25), transparent 60%)',
+          }}
+        />
         <div className="relative">
-          <h1 className="text-3xl font-bold text-white leading-tight mb-4">
-            Multi-Modal Intelligent Document &amp; Legacy Contract Auditor
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-500/20 ring-1 ring-sky-400/40">
+              <FileSearch className="h-5 w-5 text-sky-300" />
+            </span>
+            <div>
+              <p className="text-lg font-bold tracking-tight">DocuMind-X</p>
+              <p className="text-[11px] uppercase tracking-[0.18em] text-slate-400">BFSI Compliance Intelligence</p>
+            </div>
+          </div>
+
+          <h1 className="mt-14 max-w-md text-3xl font-bold leading-tight tracking-tight">
+            Multi-modal audit of legacy contracts, policies and invoices.
           </h1>
-          <p className="text-slate-400 leading-relaxed mb-8">
-            AI-powered BFSI compliance auditing — upload scanned legacy contracts and vendor
-            invoices, and get policy findings, risk scores and billing-leakage reconciliation in seconds.
+          <p className="mt-4 max-w-md text-sm leading-relaxed text-slate-300">
+            PyMuPDF extracts every clause, a LangGraph workflow retrieves the matching compliance policy, and Gemini
+            verifies each finding with page-level evidence before anything is stored in SQLite.
           </p>
-          <div className="space-y-3">
-            {['Multi-modal vision: stamps, signatures, margin notes', 'LangGraph workflow: ingest → policy → verify', 'Billing-leakage reconciliation against MSA rate card'].map((t) => (
-              <div key={t} className="flex items-center gap-3 text-sm text-slate-300">
-                <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0" />
-                {t}
-              </div>
+
+          <ul className="mt-8 space-y-3 text-sm text-slate-200">
+            {[
+              'Explainable findings with page references and evidence text',
+              'Deterministic Decimal invoice reconciliation',
+              'Downloadable PDF audit reports',
+              'Role-based access for Admin, Auditor and Viewer',
+            ].map((item) => (
+              <li key={item} className="flex items-start gap-2.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="relative rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">Demo accounts</p>
+          <div className="mt-2 grid gap-1.5">
+            {DEMO.map(([role, email]) => (
+              <button
+                key={email}
+                type="button"
+                onClick={() => useDemo(email)}
+                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 transition hover:bg-white/10"
+              >
+                <span className="font-semibold text-white">{role}</span>
+                <span className="truncate text-slate-400">{email}</span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              </button>
             ))}
           </div>
+          <p className="mt-2 text-[11px] text-slate-400">
+            Shared demo password: <span className="font-mono text-slate-300">DocuMind@2026</span>
+          </p>
         </div>
-        <p className="text-xs text-slate-500 relative">Visionet Talent Quest Techthon 2026 · BFSI + AI Track</p>
-      </div>
+      </aside>
 
-      <div className="flex-1 flex items-center justify-center p-6 bg-slate-100">
-        <div className="w-full max-w-md animate-fade-up">
-          <div className="lg:hidden flex items-center gap-3 mb-8 justify-center">
-            <div className="w-10 h-10 rounded-xl bg-sky-600 flex items-center justify-center">
-              <FileSearch className="w-5 h-5 text-white" />
+      <main className="flex items-center justify-center bg-slate-100 p-6">
+        <div className="w-full max-w-md">
+          <div className="mb-6 flex items-center gap-3 lg:hidden">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-navy-900">
+              <FileSearch className="h-5 w-5 text-sky-300" />
+            </span>
+            <div>
+              <p className="font-bold tracking-tight text-slate-900">DocuMind-X</p>
+              <p className="text-[10px] uppercase tracking-[0.18em] text-slate-500">BFSI Compliance Intelligence</p>
             </div>
-            <span className="text-lg font-bold text-slate-900">DocuMind-X</span>
           </div>
-          <div className="card p-8">
-            <div className="flex gap-1 p-1 bg-slate-100 rounded-xl mb-6">
-              {['login', 'register'].map((m) => (
+
+          <div className="card animate-fade-up p-6">
+            <div className="mb-5 flex rounded-xl bg-slate-100 p-1">
+              {['login', 'register'].map((option) => (
                 <button
-                  key={m}
+                  key={option}
                   type="button"
-                  onClick={() => { setMode(m); setError('') }}
-                  className={`flex-1 py-2 text-sm font-semibold rounded-lg transition-all ${
-                    mode === m ? 'bg-white shadow text-slate-900' : 'text-slate-500 hover:text-slate-700'
+                  onClick={() => {
+                    setMode(option)
+                    setError('')
+                  }}
+                  className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold capitalize transition ${
+                    mode === option ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
                   }`}
                 >
-                  {m === 'login' ? 'Sign In' : 'Register'}
+                  {option === 'login' ? 'Sign in' : 'Register'}
                 </button>
               ))}
             </div>
 
-            <form onSubmit={submit} className="space-y-4">
+            <form onSubmit={submit} className="space-y-3.5">
               {mode === 'register' && (
                 <>
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1.5">Full Name</label>
-                    <input required className="input-field" value={form.full_name} onChange={set('full_name')} placeholder="Neha J M" />
+                    <label className="label">Full name</label>
+                    <input required className="input" value={form.full_name} onChange={set('full_name')} placeholder="Ananya Rao" />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1.5">Employee ID</label>
-                      <input required className="input-field" value={form.employee_id} onChange={set('employee_id')} placeholder="KFB-CMP-104" />
+                      <label className="label">Work email</label>
+                      <input
+                        required
+                        type="email"
+                        className="input"
+                        value={form.email}
+                        onChange={set('email')}
+                        placeholder="ananya@bank.in"
+                      />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1.5">Role</label>
-                      <select className="input-field" value={form.role} onChange={set('role')}>
-                        <option>Auditor</option>
-                        <option>Viewer</option>
-                        <option>Admin</option>
+                      <label className="label">Employee ID</label>
+                      <input className="input" value={form.employee_id} onChange={set('employee_id')} placeholder="EMP-1042" />
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="label">Institution</label>
+                      <input className="input" value={form.bank_name} onChange={set('bank_name')} placeholder="Karnataka Finserve" />
+                    </div>
+                    <div>
+                      <label className="label">Requested role</label>
+                      <select className="input" value={form.role} onChange={set('role')}>
+                        {ROLES.map((role) => (
+                          <option key={role} value={role}>
+                            {role}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1.5">Bank / Institution</label>
-                    <input required className="input-field" value={form.bank_name} onChange={set('bank_name')} placeholder="Karnataka FinServe Bank Ltd." />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1.5">Corporate Email</label>
-                    <input required type="email" className="input-field" value={form.email} onChange={set('email')} placeholder="you@bank.in" />
-                  </div>
                 </>
               )}
+
               {mode === 'login' && (
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1.5">Corporate Email or Employee ID</label>
-                  <input required className="input-field" value={form.identifier} onChange={set('identifier')} placeholder="compliance@karnatakafinserve.in" />
+                  <label className="label">Email or employee ID</label>
+                  <input
+                    required
+                    className="input"
+                    value={form.identifier}
+                    onChange={set('identifier')}
+                    placeholder="auditor@documind-x.demo"
+                    autoComplete="username"
+                  />
                 </div>
               )}
+
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">Password</label>
-                <input required type="password" className="input-field" value={form.password} onChange={set('password')} placeholder="••••••••" />
+                <label className="label">Password</label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    required
+                    type="password"
+                    className="input pl-9"
+                    value={form.password}
+                    onChange={set('password')}
+                    placeholder="••••••••"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  />
+                </div>
+                {mode === 'register' && (
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Minimum 8 characters. Admin accounts are provisioned by an existing administrator only.
+                  </p>
+                )}
               </div>
 
               {error && (
-                <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>
+                <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{error}</p>
               )}
 
               <button type="submit" disabled={loading} className="btn-primary w-full">
-                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                {mode === 'login' ? 'Sign In' : 'Create Account'}
+                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                {mode === 'login' ? 'Sign in to DocuMind-X' : 'Create account'}
               </button>
             </form>
 
-            {mode === 'login' && (
-              <p className="mt-4 text-xs text-center text-slate-500">
-                Demo: compliance@karnatakafinserve.in · BankAudit@2026
-              </p>
-            )}
+            <div className="mt-5 rounded-xl bg-slate-50 p-3 lg:hidden">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Demo sign-in</p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {DEMO.map(([role, email]) => (
+                  <button
+                    key={email}
+                    type="button"
+                    onClick={() => useDemo(email)}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600"
+                  >
+                    {role}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
+
+          <p className="mt-4 text-center text-[11px] leading-relaxed text-slate-400">
+            Demonstration project for Visionet Talent Quest Techthon 2026 · BFSI + AI track. Findings support human
+            review and are not legal advice.
+          </p>
         </div>
-      </div>
+      </main>
     </div>
   )
 }
