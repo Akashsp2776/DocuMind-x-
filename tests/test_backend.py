@@ -172,7 +172,8 @@ def test_audit_persists_findings_and_report_downloads(client, auditor_headers):
 
     history = client.get("/api/audits", headers=auditor_headers)
     assert history.status_code == 200
-    assert any(item["document_id"] == contract["id"] for item in history.json()["audits"])
+    # Audit history rows are document rows: `id` is the audited document id.
+    assert any(item["id"] == contract["id"] for item in history.json()["audits"])
 
     report = client.get(f"/api/reports/{contract['id']}/download", headers=auditor_headers)
     assert report.status_code == 200
