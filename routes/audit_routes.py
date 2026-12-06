@@ -31,6 +31,19 @@ SEVERITY_ORDER_SQL = (
 )
 
 
+def _trace_text(trace: Optional[List[Any]]) -> str:
+    """Flatten the LangGraph node trace into one log-friendly string."""
+    parts: List[str] = []
+    for step in trace or []:
+        if isinstance(step, dict):
+            label = step.get("node") or step.get("name") or step.get("step") or "node"
+            detail = step.get("detail") or step.get("summary") or step.get("status") or ""
+            parts.append(f"{label}:{detail}" if detail else str(label))
+        else:
+            parts.append(str(step))
+    return " -> ".join(parts)
+
+
 def _severity_counts(findings: List[Dict[str, Any]]) -> Dict[str, int]:
     counts = {severity: 0 for severity in SEVERITIES}
     for finding in findings:
