@@ -1,256 +1,333 @@
-import os
-import sqlite3
+"""Authentication, JWT handling and role based access control for DocuMind-X.
+
+Passwords are hashed with PBKDF2-SHA256 in the same format the original project
+used (``pbkdf2_sha256$rounds$salt$digest``) so existing accounts keep working.
+"""
+
+from __future__ import annotations
+
 import hashlib
+import re
 import secrets
-import json
-from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, List, Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
 
 import jwt
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "documind.db")
-SECRET_KEY = os.environ.get("DOCUMIND_JWT_SECRET", "documind-dev-secret-change-in-production")
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_HOURS = 24
+import config
+from db import execute, query_all, query_one, utc_now
 
+PBKDF2_ROUNDS = 200_000
+MIN_PASSWORD_LENGTH = 8
+_bearer = HTTPBearer(auto_error=False)
 
-def get_conn():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def init_db():
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                full_name TEXT NOT NULL,
-                employee_id TEXT UNIQUE NOT NULL,
-                email TEXT UNIQUE NOT NULL,
-                bank_name TEXT NOT NULL,
-                role TEXT NOT NULL,
-                password_hash TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS audit_logs (
-                id TEXT PRIMARY KEY,
-                timestamp TEXT NOT NULL,
-                user_name TEXT NOT NULL,
-                employee_id TEXT NOT NULL,
-                bank_name TEXT NOT NULL,
-                user_role TEXT NOT NULL,
-                file_name TEXT NOT NULL,
-                mode TEXT NOT NULL,
-                findings_count INTEGER NOT NULL,
-                high_risk_count INTEGER NOT NULL,
-                leakage_inr REAL NOT NULL,
-                langgraph_trace TEXT NOT NULL
-            )
-            """
-        )
-        conn.commit()
-
-        count = cur.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
-        if count == 0:
-            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            seed_users = [
-                {
-                    "full_name": "Neha J M",
-                    "employee_id": "KFB-CMP-104",
-                    "email": "compliance@karnatakafinserve.in",
-                    "bank_name": "Karnataka FinServe Bank Ltd.",
-                    "role": "Chief Compliance Officer",
-                    "password": "BankAudit@2026",
-                },
-                {
-                    "full_name": "Mohit Sai Kishan G",
-                    "employee_id": "KFB-PRC-209",
-                    "email": "procurement@karnatakafinserve.in",
-                    "bank_name": "Karnataka FinServe Bank Ltd.",
-                    "role": "Procurement & Billing Auditor",
-                    "password": "BankAudit@2026",
-                },
-            ]
-            for u in seed_users:
-                register_user(
-                    full_name=u["full_name"],
-                    employee_id=u["employee_id"],
-                    email=u["email"],
-                    bank_name=u["bank_name"],
-                    role=u["role"],
-                    password=u["password"],
-                    created_at=now,
-                    conn=conn,
-                )
-    finally:
-        conn.close()
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
+# --------------------------------------------------------------------------- #
+# Passwords
+# --------------------------------------------------------------------------- #
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 200_000)
-    return f"pbkdf2_sha256$200000${salt}${dk.hex()}"
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ROUNDS
+    )
+    return f"pbkdf2_sha256${PBKDF2_ROUNDS}${salt}${digest.hex()}"
 
 
 def verify_password(password: str, stored: str) -> bool:
-    try:
-        algo, rounds, salt, digest = stored.split("$")
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), int(rounds))
-        return secrets.compare_digest(dk.hex(), digest)
-    except Exception:
+    if not stored or not password:
         return False
+    try:
+        parts = stored.split("$")
+        if len(parts) == 4 and parts[0] == "pbkdf2_sha256":
+            _, rounds, salt, digest = parts
+            computed = hashlib.pbkdf2_hmac(
+                "sha256", password.encode("utf-8"), salt.encode("utf-8"), int(rounds)
+            )
+            return secrets.compare_digest(computed.hex(), digest)
+        if len(parts) == 2:  # legacy "salt$digest" format
+            salt, digest = parts
+            computed = hashlib.pbkdf2_hmac(
+                "sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ROUNDS
+            )
+            return secrets.compare_digest(computed.hex(), digest)
+    except (ValueError, TypeError):
+        return False
+    return False
 
 
+# --------------------------------------------------------------------------- #
+# Roles
+# --------------------------------------------------------------------------- #
+def normalize_role(value: Optional[str]) -> str:
+    raw = (value or "").strip().lower()
+    if raw in ("admin", "administrator"):
+        return config.ROLE_ADMIN
+    if raw == "auditor":
+        return config.ROLE_AUDITOR
+    if raw == "viewer":
+        return config.ROLE_VIEWER
+    if "admin" in raw or "compliance" in raw or "chief" in raw:
+        return config.ROLE_ADMIN
+    if "viewer" in raw or "read" in raw:
+        return config.ROLE_VIEWER
+    return config.ROLE_AUDITOR
+
+
+def can_write(user: Dict[str, Any]) -> bool:
+    return normalize_role(user.get("role_key") or user.get("role")) in (
+        config.ROLE_ADMIN,
+        config.ROLE_AUDITOR,
+    )
+
+
+def is_admin(user: Dict[str, Any]) -> bool:
+    return normalize_role(user.get("role_key") or user.get("role")) == config.ROLE_ADMIN
+
+
+# --------------------------------------------------------------------------- #
+# Tokens
+# --------------------------------------------------------------------------- #
 def create_access_token(user: Dict[str, Any]) -> str:
     now = datetime.now(timezone.utc)
-    exp = now + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
+    expires = now + timedelta(minutes=config.ACCESS_TOKEN_EXPIRE_MINUTES)
+    role_key = normalize_role(user.get("role_key") or user.get("role"))
     payload = {
         "sub": str(user["id"]),
-        "employee_id": user["employee_id"],
         "email": user["email"],
         "full_name": user["full_name"],
-        "bank_name": user["bank_name"],
-        "role": user["role"],
+        "employee_id": user.get("employee_id", ""),
+        "bank_name": user.get("bank_name", ""),
+        "role": role_key,
+        "role_title": user.get("role", ""),
         "iat": int(now.timestamp()),
-        "exp": int(exp.timestamp()),
+        "exp": int(expires.timestamp()),
     }
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(payload, config.JWT_SECRET_KEY, algorithm=config.JWT_ALGORITHM)
 
 
 def decode_token(token: str) -> Optional[Dict[str, Any]]:
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return jwt.decode(
+            token, config.JWT_SECRET_KEY, algorithms=[config.JWT_ALGORITHM], leeway=10
+        )
     except Exception:
         return None
 
 
-def _row_to_user(row) -> Dict[str, Any]:
+# --------------------------------------------------------------------------- #
+# User records
+# --------------------------------------------------------------------------- #
+def public_user(row: Dict[str, Any]) -> Dict[str, Any]:
+    role_key = normalize_role(row.get("role_key") or row.get("role"))
     return {
         "id": row["id"],
         "full_name": row["full_name"],
-        "employee_id": row["employee_id"],
+        "employee_id": row.get("employee_id") or "",
         "email": row["email"],
-        "bank_name": row["bank_name"],
-        "role": row["role"],
-        "created_at": row["created_at"],
+        "bank_name": row.get("bank_name") or "",
+        "role": row.get("role") or role_key,
+        "role_key": role_key,
+        "is_active": bool(row.get("is_active", 1)),
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
     }
 
 
-def register_user(full_name, employee_id, email, bank_name, role, password, created_at=None, conn=None):
-    own_conn = False
-    if conn is None:
-        conn = get_conn()
-        own_conn = True
-    try:
-        cur = conn.cursor()
-        pw_hash = hash_password(password)
-        ts = created_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        cur.execute(
-            """
-            INSERT INTO users (full_name, employee_id, email, bank_name, role, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (full_name, employee_id, email, bank_name, role, pw_hash, ts),
+def find_user_by_email(email: str) -> Optional[Dict[str, Any]]:
+    return query_one("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),))
+
+
+def find_user(user_id: int) -> Optional[Dict[str, Any]]:
+    return query_one("SELECT * FROM users WHERE id = ?", (user_id,))
+
+
+def _generate_employee_id() -> str:
+    return f"DMX-{secrets.token_hex(3).upper()}"
+
+
+def create_user(
+    full_name: str,
+    email: str,
+    password: str,
+    role: str = config.ROLE_AUDITOR,
+    employee_id: Optional[str] = None,
+    bank_name: Optional[str] = None,
+    is_active: bool = True,
+) -> Dict[str, Any]:
+    """Validate and insert a user. Raises ValueError with a user facing message."""
+    full_name = (full_name or "").strip()
+    email = (email or "").strip().lower()
+    if len(full_name) < 3:
+        raise ValueError("Please enter your full name (at least 3 characters).")
+    if not EMAIL_RE.match(email):
+        raise ValueError("Please enter a valid email address.")
+    if len(password or "") < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters long.")
+    role_key = normalize_role(role)
+    if find_user_by_email(email):
+        raise ValueError("An account with this email already exists.")
+
+    employee_id = (employee_id or "").strip() or _generate_employee_id()
+    clash = query_one("SELECT id FROM users WHERE employee_id = ?", (employee_id,))
+    if clash:
+        employee_id = _generate_employee_id()
+
+    now = utc_now()
+    user_id = execute(
+        """
+        INSERT INTO users
+            (full_name, employee_id, email, bank_name, role, role_key, password_hash,
+             is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            full_name,
+            employee_id,
+            email,
+            (bank_name or "DocuMind-X Demo Bank").strip(),
+            role_key,
+            role_key,
+            hash_password(password),
+            1 if is_active else 0,
+            now,
+            now,
+        ),
+    )
+    created = find_user(user_id)
+    if not created:
+        raise ValueError("Could not create the account. Please try again.")
+    return created
+
+
+def authenticate(email: str, password: str) -> Dict[str, Any]:
+    """Return the user row or raise HTTPException with a clear message."""
+    user = find_user_by_email(email or "")
+    if not user or not verify_password(password or "", user["password_hash"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-        conn.commit()
-        row = cur.execute("SELECT * FROM users WHERE employee_id = ?", (employee_id,)).fetchone()
-        return {"user": _row_to_user(row), "token": create_access_token(_row_to_user(row))}
-    except sqlite3.IntegrityError as exc:
-        raise ValueError("Email or Employee ID already registered")
-    finally:
-        if own_conn:
-            conn.close()
-
-
-def authenticate_user(identifier: str, password: str) -> Optional[Dict[str, Any]]:
-    conn = get_conn()
-    try:
-        cur = conn.cursor()
-        row = cur.execute(
-            "SELECT * FROM users WHERE email = ? OR employee_id = ?",
-            (identifier, identifier),
-        ).fetchone()
-        if not row:
-            return None
-        if not verify_password(password, row["password_hash"]):
-            return None
-        user = _row_to_user(row)
-        return {"user": user, "token": create_access_token(user)}
-    finally:
-        conn.close()
-
-
-def insert_audit_log(entry: Dict[str, Any], conn=None) -> str:
-    own_conn = False
-    if conn is None:
-        conn = get_conn()
-        own_conn = True
-    try:
-        cur = conn.cursor()
-        log_id = entry["id"]
-        cur.execute(
-            """
-            INSERT INTO audit_logs (id, timestamp, user_name, employee_id, bank_name, user_role,
-                                    file_name, mode, findings_count, high_risk_count, leakage_inr, langgraph_trace)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                log_id,
-                entry["timestamp"],
-                entry["user_name"],
-                entry.get("employee_id", ""),
-                entry.get("bank_name", ""),
-                entry["user_role"],
-                entry["file_name"],
-                entry["mode"],
-                entry["findings_count"],
-                entry["high_risk_count"],
-                entry["leakage_inr"],
-                json.dumps(entry.get("langgraph_trace", [])),
-            ),
+    if not user.get("is_active", 1):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been deactivated. Contact your administrator.",
         )
-        conn.commit()
-        return log_id
-    finally:
-        if own_conn:
-            conn.close()
+    return user
 
 
-def get_audit_logs() -> List[Dict[str, Any]]:
-    import json
+def update_user(user_id: int, role: Optional[str] = None, is_active: Optional[bool] = None) -> Dict[str, Any]:
+    user = find_user(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    updates: List[str] = []
+    params: List[Any] = []
+    if role is not None:
+        role_key = normalize_role(role)
+        updates.extend(["role = ?", "role_key = ?"])
+        params.extend([role_key, role_key])
+    if is_active is not None:
+        updates.append("is_active = ?")
+        params.append(1 if is_active else 0)
+    if not updates:
+        return user
+    updates.append("updated_at = ?")
+    params.append(utc_now())
+    params.append(user_id)
+    execute(f"UPDATE users SET {', '.join(updates)} WHERE id = ?", params)
+    refreshed = find_user(user_id)
+    if not refreshed:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return refreshed
 
-    conn = get_conn()
+
+def list_users() -> List[Dict[str, Any]]:
+    return query_all(
+        """
+        SELECT u.*, (SELECT COUNT(*) FROM documents d WHERE d.user_id = u.id) AS document_count
+        FROM users u ORDER BY u.created_at ASC
+        """
+    )
+
+
+# --------------------------------------------------------------------------- #
+# FastAPI dependencies
+# --------------------------------------------------------------------------- #
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+) -> Dict[str, Any]:
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Please sign in.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    payload = decode_token(credentials.credentials)
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has expired. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     try:
-        cur = conn.cursor()
-        rows = cur.execute(
-            "SELECT * FROM audit_logs ORDER BY timestamp DESC"
-        ).fetchall()
-        result = []
-        for row in rows:
-            result.append(
-                {
-                    "id": row["id"],
-                    "timestamp": row["timestamp"],
-                    "user_name": row["user_name"],
-                    "employee_id": row["employee_id"],
-                    "bank_name": row["bank_name"],
-                    "user_role": row["user_role"],
-                    "file_name": row["file_name"],
-                    "mode": row["mode"],
-                    "findings_count": row["findings_count"],
-                    "high_risk_count": row["high_risk_count"],
-                    "leakage_inr": row["leakage_inr"],
-                    "langgraph_trace": json.loads(row["langgraph_trace"] or "[]"),
-                }
+        user_id = int(payload.get("sub", "0"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid session token.")
+    user = find_user(user_id)
+    if not user:
+        raise HTTPException(status_code=401, detail="Your account no longer exists.")
+    if not user.get("is_active", 1):
+        raise HTTPException(status_code=403, detail="This account has been deactivated.")
+    return user
+
+
+def require_roles(*allowed: str):
+    allowed_keys = {normalize_role(role) for role in allowed}
+
+    def dependency(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+        if normalize_role(user.get("role_key") or user.get("role")) not in allowed_keys:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your role does not allow this action.",
             )
-        return result
-    finally:
-        conn.close()
+        return user
+
+    return dependency
+
+
+require_admin = require_roles(config.ROLE_ADMIN)
+require_auditor = require_roles(config.ROLE_ADMIN, config.ROLE_AUDITOR)
+
+
+# --------------------------------------------------------------------------- #
+# Demo accounts (idempotent, never overwrites an existing email)
+# --------------------------------------------------------------------------- #
+DEMO_USERS: tuple = (
+    ("Priya Nair", "admin@documind-x.demo", config.ROLE_ADMIN, "DMX-ADM-001"),
+    ("Arjun Rao", "auditor@documind-x.demo", config.ROLE_AUDITOR, "DMX-AUD-002"),
+    ("Meera Shah", "viewer@documind-x.demo", config.ROLE_VIEWER, "DMX-VIEW-003"),
+)
+
+
+def seed_demo_users() -> List[str]:
+    created: List[str] = []
+    for full_name, email, role, employee_id in DEMO_USERS:
+        if find_user_by_email(email):
+            continue
+        try:
+            create_user(
+                full_name=full_name,
+                email=email,
+                password=config.DEMO_PASSWORD,
+                role=role,
+                employee_id=employee_id,
+                bank_name="DocuMind-X Demo Bank",
+            )
+            created.append(email)
+        except ValueError:
+            continue
+    return created
