@@ -36,6 +36,19 @@ class PolicyPayload(BaseModel):
     keywords: str = Field(default="", max_length=1000)
 
 
+class PolicyUpdatePayload(BaseModel):
+    """Partial update: the UI toggles activation with just {"is_active": false}."""
+
+    policy_code: Optional[str] = Field(default=None, max_length=40)
+    policy_name: Optional[str] = Field(default=None, min_length=3, max_length=160)
+    category: Optional[str] = Field(default=None, min_length=3, max_length=80)
+    policy_description: Optional[str] = Field(default=None, max_length=4000)
+    required_clause: Optional[str] = Field(default=None, max_length=4000)
+    risk_weight: Optional[int] = Field(default=None, ge=0, le=100)
+    is_active: Optional[bool] = None
+    keywords: Optional[str] = Field(default=None, max_length=1000)
+
+
 def _policy_payload(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": row["id"],
@@ -141,7 +154,7 @@ def create_policy(
 @router.put("/{policy_id}")
 def update_policy(
     policy_id: int,
-    payload: PolicyPayload,
+    payload: PolicyUpdatePayload,
     user: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     existing = query_one("SELECT * FROM compliance_policies WHERE id = ?", (policy_id,))
@@ -153,6 +166,13 @@ def update_policy(
     )
     if clash:
         raise HTTPException(status_code=409, detail=f"Policy code {code} is already in use.")
+
+    def pick(value: Any, column: str) -> Any:
+        """Keep the stored value when the field is absent from the request."""
+        if value is None:
+            return existing.get(column)
+        return value.strip() if isinstance(value, str) else value
+
     execute(
         """
         UPDATE compliance_policies
@@ -162,13 +182,13 @@ def update_policy(
         """,
         (
             code,
-            payload.policy_name.strip(),
-            payload.category.strip(),
-            payload.policy_description.strip(),
-            payload.required_clause.strip(),
-            payload.risk_weight,
-            1 if payload.is_active else 0,
-            payload.keywords.strip(),
+            pick(payload.policy_name, "policy_name"),
+            pick(payload.category, "category"),
+            pick(payload.policy_description, "policy_description") or "",
+            pick(payload.required_clause, "required_clause") or "",
+            payload.risk_weight if payload.risk_weight is not None else existing.get("risk_weight"),
+            1 if (existing.get("is_active") if payload.is_active is None else payload.is_active) else 0,
+            pick(payload.keywords, "keywords") or "",
             utc_now(),
             policy_id,
         ),
