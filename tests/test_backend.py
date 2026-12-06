@@ -32,7 +32,10 @@ def test_health_and_database_health(client):
     database = client.get("/api/health/database")
     assert database.status_code == 200
     body = database.json()
-    assert body["ok"] is True
+    assert body["status"] == "ok"
+    assert body["integrity_check"] == "ok"
+    assert body["initialised"] is True
+    assert body["writable"] is True
     assert body["tables"]["users"] >= 3
     assert body["tables"]["documents"] >= 2
     assert body["tables"]["compliance_policies"] >= 4
@@ -122,7 +125,8 @@ def test_upload_validate_and_delete_document(client, auditor_headers):
     assert created.status_code == 201, created.text
     document = created.json()["document"]
     assert document["document_name"] == "Vendor MSA"
-    assert document["upload_status"] == "stored"
+    assert document["upload_status"] in {"uploaded", "stored"}
+    assert document["processing_status"] == "pending"
 
     listed = client.get("/api/documents", headers=auditor_headers, params={"search": "Vendor MSA"})
     assert listed.status_code == 200
@@ -211,6 +215,7 @@ def test_policy_crud_and_preserved_codes(client, admin_headers):
             "policy_code": "TEST-900",
             "policy_name": "Test retention policy",
             "category": "Record Retention",
+            "policy_description": "Eight year retention rule used by the test suite.",
             "required_clause": "Records must be retained for eight years.",
             "risk_weight": 6,
         },
@@ -232,7 +237,7 @@ def test_dashboard_reflects_database_records(client, auditor_headers):
     body = stats.json()
 
     documents = client.get("/api/documents", headers=auditor_headers).json()["count"]
-    assert body["totals"]["total_documents"] == documents
+    assert body["totals"]["documents"] == documents
     assert body["totals"]["audited"] >= 1
     assert body["totals"]["findings"] >= 1
     assert set(body["severity"]) == {"Critical", "High", "Medium", "Low"}
