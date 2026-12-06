@@ -20,17 +20,19 @@ RUN echo "os-refresh 2026-12-06" && apk upgrade --no-cache
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r requirements.txt
-COPY . .
+# Explicit copies keep the build context small (no node_modules, no local DB files).
+COPY ai_engine.py auth.py config.py db.py db_schema.py main.py reconciliation.py reports.py seed_demo.py generate_samples.py ./
+COPY routes ./routes
 COPY --from=build /app/dist ./dist
 ENV PORT=8001 \
     PYTHONUNBUFFERED=1 \
     HOME=/app \
     STATIC_DIR=/app/dist \
-    DATABASE_PATH=/app/documind.db \
-    UPLOAD_DIR=/app/storage/uploads \
-    BACKUP_DIR=/app/backups \
-    SAMPLE_DIR=/app/samples
-RUN mkdir -p /app/storage/uploads /app/backups /app/samples /app/__pycache__ \
+    DATABASE_PATH=/app/data/documind.db \
+    UPLOAD_DIR=/app/data/storage/uploads \
+    BACKUP_DIR=/app/data/backups \
+    SAMPLE_DIR=/app/data/samples
+RUN mkdir -p /app/data/storage/uploads /app/data/backups /app/data/samples \
     && chown -R 10001:10001 /app
 USER 10001:10001
 EXPOSE 8001
