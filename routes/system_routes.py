@@ -184,7 +184,7 @@ def dashboard_stats(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[st
         ),
         "critical_alerts": query_all(
             "SELECT f.id, f.document_id, f.finding_title, f.severity, f.risk_score, "
-            "f.policy_code, f.page_number, f.created_at, d.document_name "
+            "f.policy_id AS policy_code, f.page_number, f.created_at, d.document_name "
             "FROM audit_findings f JOIN documents d ON d.id = f.document_id "
             "WHERE f.severity IN ('Critical', 'High') "
             "ORDER BY f.risk_score DESC, f.id DESC LIMIT 6"
