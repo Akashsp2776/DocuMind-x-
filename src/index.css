@@ -13,44 +13,115 @@ body {
 
 @layer components {
   .card {
-    @apply bg-white rounded-2xl border border-slate-200 shadow-sm;
+    @apply rounded-2xl border border-slate-200 bg-white shadow-sm;
   }
+
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white
       transition-all hover:bg-sky-700 hover:shadow-lg hover:shadow-sky-600/20 active:scale-[0.98]
-      disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-none;
+      disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:shadow-none;
   }
+
   .btn-secondary {
     @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5
       text-sm font-semibold text-slate-700 transition-all hover:border-slate-400 hover:bg-slate-50 active:scale-[0.98]
-      disabled:opacity-50 disabled:cursor-not-allowed;
+      disabled:cursor-not-allowed disabled:opacity-50;
   }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5
+      text-sm font-semibold text-red-700 transition-all hover:border-red-300 hover:bg-red-100 active:scale-[0.98]
+      disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-onDark {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2.5
+      text-sm font-semibold text-white transition-all hover:bg-white/20 active:scale-[0.98];
+  }
+
+  .input,
   .input-field {
     @apply w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-800
-      placeholder-slate-400 outline-none transition-all focus:border-sky-500 focus:ring-4 focus:ring-sky-500/10;
+      placeholder-slate-400 outline-none transition-all focus:border-sky-500 focus:ring-4 focus:ring-sky-500/10
+      disabled:cursor-not-allowed disabled:bg-slate-50;
   }
+
+  .label {
+    @apply mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500;
+  }
+
   .nav-item {
-    @apply flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-300
-      transition-all hover:bg-white/10 hover:text-white cursor-pointer;
+    @apply flex cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-300
+      transition-all hover:bg-white/10 hover:text-white;
   }
+
   .nav-item-active {
-    @apply bg-sky-500/15 text-white shadow-inner relative;
+    @apply relative bg-sky-500/15 text-white shadow-inner;
   }
+
   .stat-label {
     @apply text-xs font-semibold uppercase tracking-wider text-slate-500;
+  }
+
+  .data-table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+
+  .data-table thead th {
+    @apply whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-[11px] font-semibold
+      uppercase tracking-wider text-slate-500;
+  }
+
+  .data-table tbody td {
+    @apply border-b border-slate-100 px-4 py-3 align-middle;
+  }
+
+  .data-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+
+  .data-table tbody tr {
+    @apply transition-colors hover:bg-slate-50/70;
+  }
+
+  .skeleton {
+    @apply animate-pulse rounded-lg bg-slate-200/80;
   }
 }
 
 @keyframes fadeUp {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
+
 .animate-fade-up {
   animation: fadeUp 0.35s ease-out both;
 }
 
+/* Restrained scrollbars inside dense tables and panes */
+.overflow-x-auto::-webkit-scrollbar {
+  height: 8px;
+}
+.overflow-x-auto::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-slate-300;
+}
+
 @media print {
-  .no-print { display: none !important; }
-  body { background: white; }
-  .print-full { max-width: 100% !important; margin: 0 !important; padding: 0 !important; }
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: white;
+  }
+  .print-full {
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
 }
