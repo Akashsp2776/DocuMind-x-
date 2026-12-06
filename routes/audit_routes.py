@@ -220,7 +220,7 @@ def _execute_audit(document: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, 
             "mode": result.get("engine") or "",
             "findings_count": len(findings),
             "high_risk_count": severity["Critical"] + severity["High"],
-            "langgraph_trace": " -> ".join(result.get("trace") or []),
+            "langgraph_trace": _trace_text(result.get("trace")),
         },
     )
     refreshed = require_document(document["id"])
