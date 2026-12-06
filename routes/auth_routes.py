@@ -19,7 +19,7 @@ from auth import (
     require_admin,
     update_user,
 )
-from db import log_audit
+from db import log_audit, query_one
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -34,8 +34,14 @@ class RegisterPayload(BaseModel):
 
 
 class LoginPayload(BaseModel):
-    email: str = Field(..., max_length=200)
-    password: str = Field(..., max_length=200)
+    # The sign-in form posts {identifier, password}; `email` is kept for API clients.
+    email: Optional[str] = Field(default=None, max_length=200)
+    identifier: Optional[str] = Field(default=None, max_length=200)
+    password: str = Field(..., min_length=1, max_length=200)
+
+    @property
+    def login_id(self) -> str:
+        return (self.identifier or self.email or "").strip()
 
 
 class UserUpdatePayload(BaseModel):
@@ -90,7 +96,18 @@ def register(payload: RegisterPayload) -> Dict[str, Any]:
 
 @router.post("/login")
 def login(payload: LoginPayload) -> Dict[str, Any]:
-    user = authenticate(payload.email, payload.password)
+    identifier = payload.login_id
+    if not identifier:
+        raise HTTPException(status_code=422, detail="Email or employee ID is required.")
+    email = identifier
+    if "@" not in identifier:
+        row = query_one(
+            "SELECT email FROM users WHERE employee_id = ? COLLATE NOCASE",
+            (identifier,),
+        )
+        if row:
+            email = row["email"]
+    user = authenticate(email, payload.password)
     log_audit(user, "login", "User signed in.")
     return _session(user)
 
