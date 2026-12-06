@@ -152,7 +152,7 @@ def ensure_sample_documents(samples: List[Dict[str, object]]) -> List[str]:
                         (user_id, document_name, original_filename, document_type, category,
                          file_path, file_size, page_count, upload_status, processing_status,
                          overall_risk_score, summary, engine, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stored', 'uploaded', NULL, NULL, NULL, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stored', 'uploaded', 0, NULL, NULL, ?, ?)
                     """,
                     (
                         owner_id,
