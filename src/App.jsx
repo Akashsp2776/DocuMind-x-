@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FileSearch, LayoutDashboard, FileText, ScrollText, ShieldCheck, Upload, LogOut, Menu, X } from 'lucide-react'
 import { loadSession, clearSession, api } from './api'
+import Landing from './Landing.jsx'
 import AuthScreen from './AuthScreen.jsx'
 import Dashboard from './Dashboard.jsx'
 import NewAudit from './NewAudit.jsx'
@@ -68,6 +69,7 @@ function AuditHistory({ logs, loading, error, onRetry }) {
 
 export default function App() {
   const [session, setSession] = useState(() => loadSession())
+  const [showAuth, setShowAuth] = useState(null) // null = landing, 'login' | 'register'
   const [page, setPage] = useState('dashboard')
   const [openDocId, setOpenDocId] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -92,7 +94,10 @@ export default function App() {
   }, [])
 
   if (!session) {
-    return <AuthScreen onLogin={(user) => { setSession({ user }); setPage('dashboard') }} />
+    if (showAuth) {
+      return <AuthScreen initialMode={showAuth} onLogin={(user) => { setSession({ user }); setPage('dashboard') }} onBack={() => setShowAuth(null)} />
+    }
+    return <Landing onSignIn={() => setShowAuth('login')} onRegister={() => setShowAuth('register')} />
   }
 
   const user = session.user

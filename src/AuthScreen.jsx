@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { FileSearch, Loader2, ShieldCheck } from 'lucide-react'
+import { FileSearch, Loader2, ShieldCheck, ArrowLeft } from 'lucide-react'
 import { api, saveSession } from './api'
 
-export default function AuthScreen({ onLogin }) {
-  const [mode, setMode] = useState('login')
+export default function AuthScreen({ onLogin, initialMode = 'login', onBack }) {
+  const [mode, setMode] = useState(initialMode)
   const [form, setForm] = useState({
     identifier: '', password: '',
     full_name: '', employee_id: '', email: '', bank_name: '', role: 'Auditor',
@@ -79,6 +79,11 @@ export default function AuthScreen({ onLogin }) {
             </div>
             <span className="text-lg font-bold text-slate-900">DocuMind-X</span>
           </div>
+          {onBack && (
+            <button onClick={onBack} className="mb-4 inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-slate-800 transition-colors">
+              <ArrowLeft className="w-4 h-4" /> Back to website
+            </button>
+          )}
           <div className="card p-8">
             <div className="flex gap-1 p-1 bg-slate-100 rounded-xl mb-6">
               {['login', 'register'].map((m) => (
