@@ -22,14 +22,14 @@ export default function AuthScreen({ onLogin, initialMode = 'login', onBack }) {
       if (mode === 'login') {
         result = await api.login(form.identifier, form.password)
       } else {
-        const res = await fetch('/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(form),
+        result = await api.register({
+          full_name: form.full_name,
+          employee_id: form.employee_id,
+          email: form.email,
+          bank_name: form.bank_name,
+          role: form.role,
+          password: form.password,
         })
-        const data = await res.json()
-        if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Registration failed')
-        result = data
       }
       saveSession(result.token, result.user)
       onLogin(result.user)

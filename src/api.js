@@ -11,7 +11,12 @@ async function request(path, options = {}) {
   }
   const tok = token()
   if (tok) headers['Authorization'] = `Bearer ${tok}`
-  const res = await fetch(`${BASE}${path}`, { ...options, headers })
+  let res
+  try {
+    res = await fetch(`${BASE}${path}`, { ...options, headers })
+  } catch {
+    throw new Error('The audit service is not available yet. Please wait a moment and try again.')
+  }
   let data = null
   try {
     data = await res.json()
@@ -39,6 +44,8 @@ export const api = {
   documentDetail: (id) => request(`/documents/${id}`),
   policies: () => request('/policies'),
   auditLogs: () => request('/audit-logs'),
+  register: (form) =>
+    request('/auth/register', { method: 'POST', body: JSON.stringify(form) }),
   analyze: (file, mode) => {
     const form = new FormData()
     form.append('file', file)
