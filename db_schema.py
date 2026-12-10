@@ -89,9 +89,6 @@ SEED_POLICIES = [
 
 
 def init_schema() -> None:
-    backup_path = _backup()
-    print(f"[db_schema] backup written: {backup_path}")
-
     conn = get_conn()
     try:
         conn.execute("PRAGMA foreign_keys = ON")
@@ -207,31 +204,12 @@ def init_schema() -> None:
     print("[db_schema] schema ready")
 
 
-def log_action(user_id, action: str, description: str, document_id=None) -> None:
+def _schema_needs_init() -> bool:
     conn = get_conn()
     try:
-        conn.execute(
-            "INSERT INTO audit_logs (id, timestamp, user_name, employee_id, bank_name, user_role, "
-            "file_name, mode, findings_count, high_risk_count, leakage_inr, langgraph_trace, user_id, document_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                f"evt-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}",
-                _now(),
-                "system",
-                "",
-                "",
-                "system",
-                "-",
-                "activity",
-                0,
-                0,
-                0,
-                json.dumps([]),
-                user_id,
-                document_id,
-            ),
-        )
-        conn.commit()
+        tables = {r["name"] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        return not {"documents", "audit_findings", "compliance_policies", "invoice_reconciliations"} <= tables
     finally:
         conn.close()
 
@@ -263,3 +241,12 @@ def log_action(user_id, action: str, description: str, document_id=None) -> None
         conn.commit()
     finally:
         conn.close()
+
+
+def init() -> None:
+    if _schema_needs_init():
+        backup_path = _backup()
+        print(f"[db_schema] schema change detected, backup written: {backup_path}")
+        init_schema()
+    else:
+        print("[db_schema] schema up to date")

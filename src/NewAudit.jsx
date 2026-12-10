@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { UploadCloud, Loader2, FileText, ScanLine, CheckCircle2, ArrowRight } from 'lucide-react'
 import { api } from './api'
-import RiskBadge from './RiskBadge.jsx'
 import AuditReportView from './AuditReportView.jsx'
 
 export default function NewAudit({ onCompleted }) {
@@ -56,7 +55,7 @@ export default function NewAudit({ onCompleted }) {
         </div>
         <AuditReportView bundle={{ document: { document_name: file.name, document_type: mode }, findings: result.findings, reconciliations: null }}
           summary={result.document_summary} detections={result.visual_detections}
-          leakage={result.leakage_amount_inr} documentId={result.document_id} />
+          leakage={result.leakage_amount_inr} />
       </div>
     )
   }

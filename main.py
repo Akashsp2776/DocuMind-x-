@@ -50,7 +50,7 @@ for _k, _v in _env_overrides.items():
     os.environ.setdefault(_k, _v)
 
 init_db()
-db_schema.init_schema()
+db_schema.init()
 
 app = FastAPI(title="DocuMind-X - Enterprise BFSI Multi-Modal Document & Legacy Contract Auditor")
 
@@ -502,7 +502,7 @@ def _risk_score(findings: List[dict]) -> float:
 
 def save_document_and_findings(user: Dict, filename: str, mode: str, file_size: int,
                                result: Dict, trace: List[str]) -> int:
-    now = _now()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = get_conn()
     try:
         cur = conn.cursor()
@@ -576,7 +576,8 @@ def get_document_bundle(document_id: int, user_id) -> Optional[Dict]:
         doc = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
         if not doc:
             return None
-        if doc["user_id"] not in (None, user_id):
+        owner = doc["user_id"]
+        if owner is not None and user_id is not None and str(owner) != str(user_id):
             return None
         findings = [dict(r) for r in conn.execute(
             "SELECT * FROM audit_findings WHERE document_id = ? ORDER BY risk_score DESC, id", (document_id,))]

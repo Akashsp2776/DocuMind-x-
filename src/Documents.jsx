@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Loader2, FileText, AlertTriangle, FileSearch } from 'lucide-react'
-import { api, formatINR, formatDate } from './api'
+import { api, formatDate } from './api'
 import RiskBadge from './RiskBadge.jsx'
 
 export default function Documents({ onOpenDocument, onNewAudit }) {

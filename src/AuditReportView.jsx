@@ -2,7 +2,7 @@ import { Printer, IndianRupee } from 'lucide-react'
 import RiskBadge from './RiskBadge.jsx'
 import { formatINR } from './api'
 
-export default function AuditReportView({ bundle, summary, detections, leakage, documentId }) {
+export default function AuditReportView({ bundle, summary, detections, leakage }) {
   const doc = bundle?.document || {}
   const findings = bundle?.findings || []
   const reconciliations = bundle?.reconciliations || []
